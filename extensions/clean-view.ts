@@ -17,6 +17,7 @@ import {
   addTask,
   appendLog,
   clampPercent,
+  compactionLabel,
   duration,
   EMPTY,
   errorSentence,
@@ -202,6 +203,7 @@ export default function cleanView(pi: ExtensionAPI, options: CleanViewOptions = 
   const appliedToolCallIds = new Set<string>();
   let lastAssistantText = "";
   let inputThinking = false;
+  let compactingLabel: string | null = null;
   let ticker: ReturnType<typeof setInterval> | undefined;
   let collapseTimer: ReturnType<typeof setTimeout> | undefined;
   let activeTui: TUI | undefined;
@@ -243,6 +245,14 @@ export default function cleanView(pi: ExtensionAPI, options: CleanViewOptions = 
     inputThinking = value;
     if (value) startTicker();
     else if (!isRunning(checklist)) stopTicker();
+    requestRender();
+  }
+
+  function setCompactingLabel(value: string | null): void {
+    if (compactingLabel === value) return;
+    compactingLabel = value;
+    if (value !== null && !isRunning(checklist)) stopTicker();
+    else if (inputThinking || isRunning(checklist)) startTicker();
     requestRender();
   }
 
@@ -325,6 +335,7 @@ export default function cleanView(pi: ExtensionAPI, options: CleanViewOptions = 
 
   function startJob(): void {
     setInputThinking(false);
+    setCompactingLabel(null);
     clearCollapseTimer();
     failures = 0;
     waitingOnSubagents = 0;
@@ -340,6 +351,7 @@ export default function cleanView(pi: ExtensionAPI, options: CleanViewOptions = 
 
   function resumeJob(): void {
     setInputThinking(false);
+    setCompactingLabel(null);
     clearCollapseTimer();
     failures = 0;
     lastAssistantText = "";
@@ -445,6 +457,7 @@ export default function cleanView(pi: ExtensionAPI, options: CleanViewOptions = 
 
   function finish(fn: (list: CleanViewChecklist) => CleanViewChecklist): void {
     setInputThinking(false);
+    setCompactingLabel(null);
     const finishedAt = now();
     stopTicker();
     edit((list) => {
@@ -467,6 +480,7 @@ export default function cleanView(pi: ExtensionAPI, options: CleanViewOptions = 
           isEnabled: () => enabled,
           getChecklist: () => checklist,
           isThinking: () => inputThinking,
+          getCompactingLabel: () => compactingLabel,
           getFrame: () => tick,
           now,
           onToggleEnabled: () => setEnabled(!enabled, ctx),
@@ -663,6 +677,7 @@ export default function cleanView(pi: ExtensionAPI, options: CleanViewOptions = 
 
   pi.on("session_start", (_event, ctx) => {
     inputThinking = false;
+    compactingLabel = null;
     agentRunning = false;
     enabled = loadEnabled(settingsPath);
     toolInvalidators.clear();
@@ -675,6 +690,7 @@ export default function cleanView(pi: ExtensionAPI, options: CleanViewOptions = 
   });
 
   pi.on("session_shutdown", () => {
+    compactingLabel = null;
     agentRunning = false;
     stopAllTimers();
     toolInvalidators.clear();
@@ -698,9 +714,29 @@ export default function cleanView(pi: ExtensionAPI, options: CleanViewOptions = 
     return { action: "continue" };
   });
 
-  pi.on("session_before_compact", () => {
+  pi.on("session_before_compact", (event) => {
+    const summary = compactionLabel(event.reason);
     if (isRunning(checklist)) {
-      edit((list) => ({ ...list, activity: activity("Compacting context", true) }));
+      edit((list) => ({ ...list, activity: activity(summary, true) }));
+    } else {
+      setCompactingLabel(summary);
+    }
+    return undefined;
+  });
+
+  pi.on("session_compact", () => {
+    setCompactingLabel(null);
+    if (isRunning(checklist)) {
+      edit((list) => ({ ...list, activity: activity("Thinking", true) }));
+    }
+    return undefined;
+  });
+
+  pi.on("session_compact_failed", (event) => {
+    setCompactingLabel(null);
+    if (isRunning(checklist)) {
+      const summary = event.aborted ? "Compaction cancelled" : "Compaction failed";
+      edit((list) => ({ ...list, activity: activity(summary, false) }));
     }
     return undefined;
   });

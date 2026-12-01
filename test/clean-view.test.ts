@@ -18,6 +18,7 @@ import {
   appendLog,
   clampPercent,
   cleanName,
+  compactionLabel,
   duration,
   EMPTY,
   endsWithQuestion,
@@ -348,6 +349,13 @@ describe("logic", () => {
     expect(fit("VeryLongTaskName", 8)).toBe("VeryLon…");
   });
 
+  test("compactionLabel explains why Pi is compacting", () => {
+    expect(compactionLabel("overflow")).toBe("Pi is compacting context (context full)");
+    expect(compactionLabel("threshold")).toBe("Pi is compacting context (auto-threshold)");
+    expect(compactionLabel("manual")).toBe("Pi is compacting context");
+    expect(compactionLabel(undefined)).toBe("Pi is compacting context");
+  });
+
   test("appendLog joins consecutive pieces with the same key, caps length, and strips control codes", () => {
     let log = appendLog([], "thinking", "b0", "Let me ");
     log = appendLog(log, "thinking", "b0", "think.\nSecond line.");
@@ -586,14 +594,72 @@ describe("extension integration", () => {
     expect(rendered).not.toContain("Stopped");
     expect(rendered).not.toContain("Paused");
 
-    // Once compaction finishes and before_agent_start runs, mid-run compaction surfaces in activity.
+    // Pre-run compaction replaces the Thinking spinner with a clear status naming Pi and the reason.
+    await h.emit("session_before_compact", { reason: "threshold" });
+    rendered = h.renderWidget(120).join("\n");
+    expect(rendered).toContain("Pi is compacting context (auto-threshold)");
+    expect(rendered).not.toContain("Thinking...");
+
+    // Finishing or cancelling pre-run compaction restores Thinking until before_agent_start runs.
+    await h.emit("session_compact", { reason: "threshold" });
+    rendered = h.renderWidget(100).join("\n");
+    expect(rendered).toContain("Thinking...");
+    expect(rendered).not.toContain("Pi is compacting");
+
+    await h.emit("session_before_compact", { reason: "overflow" });
+    rendered = h.renderWidget(120).join("\n");
+    expect(rendered).toContain("Pi is compacting context (context full)");
+    await h.emit("session_compact_failed", { reason: "overflow", aborted: true });
+    rendered = h.renderWidget(100).join("\n");
+    expect(rendered).toContain("Thinking...");
+
+    // Once compaction finishes and before_agent_start runs, mid-run compaction surfaces in activity and clears afterward.
     await h.emit("before_agent_start", {
       messageType: "user", prompt: "Full prompt after abort", systemPrompt: "", systemPromptOptions: { sections: {} },
     });
     await h.callTool("plan_steps", { title: "Handle full prompt", steps: ["Inspect files"] });
     await h.emit("session_before_compact", { reason: "threshold" });
+    rendered = h.renderWidget(140).join("\n");
+    expect(rendered).toContain("Pi is compacting context (auto-threshold)");
+
+    await h.emit("session_compact", { reason: "threshold" });
+    rendered = h.renderWidget(140).join("\n");
+    expect(rendered).toContain("Thinking");
+    expect(rendered).not.toContain("Pi is compacting");
+
+    await h.emit("session_before_compact", { reason: "overflow" });
+    rendered = h.renderWidget(140).join("\n");
+    expect(rendered).toContain("Pi is compacting context (context full)");
+    await h.emit("session_compact_failed", { reason: "overflow", aborted: true });
+    rendered = h.renderWidget(140).join("\n");
+    expect(rendered).toContain("Compaction cancelled");
+
+    await h.emit("session_before_compact", { reason: "manual" });
+    await h.emit("session_compact_failed", { reason: "manual", aborted: false });
+    rendered = h.renderWidget(140).join("\n");
+    expect(rendered).toContain("Compaction failed");
+  });
+
+  test("shows manual compaction status while idle and clears when done or cancelled", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-clean-view-"));
+    tempDirs.push(dir);
+    const h = createHarness({ directory: dir, now: () => 1000 });
+    await h.emit("session_start");
+
+    await h.emit("session_before_compact", { reason: "manual" });
+    let rendered = h.renderWidget(120).join("\n");
+    expect(rendered).toContain("Pi is compacting context");
+    expect(rendered).not.toContain("Thinking...");
+
+    await h.emit("session_compact", { reason: "manual" });
     rendered = h.renderWidget(120).join("\n");
-    expect(rendered).toContain("Compacting context");
+    expect(rendered).not.toContain("Pi is compacting");
+    expect(rendered).toContain("Clean View: ON");
+
+    await h.emit("session_before_compact", { reason: "manual" });
+    await h.emit("session_compact_failed", { reason: "manual", aborted: true });
+    rendered = h.renderWidget(120).join("\n");
+    expect(rendered).not.toContain("Pi is compacting");
   });
 
   test("task clicks show details and can stop the whole run", async () => {

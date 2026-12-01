@@ -311,6 +311,13 @@ export function errorSentence(answer: string): string {
   return "something went wrong talking to the model, try again";
 }
 
+/** Plain-English status explaining why Pi is compacting the conversation. */
+export function compactionLabel(reason: string | undefined): string {
+  if (reason === "overflow") return "Pi is compacting context (context full)";
+  if (reason === "threshold") return "Pi is compacting context (auto-threshold)";
+  return "Pi is compacting context";
+}
+
 const FOLLOW_UP_OFFER =
   /[.!]\s+(?:do you want|would you like|want me to|want to|shall i)\b[^?]*\?\s*$/i;
 

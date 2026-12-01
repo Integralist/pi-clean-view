@@ -41,6 +41,7 @@ export interface CleanViewWidgetState {
   isEnabled(): boolean;
   getChecklist(): CleanViewChecklist;
   isThinking(): boolean;
+  getCompactingLabel?(): string | null;
   getFrame(): number;
   now(): number;
   onToggleEnabled(): void;
@@ -76,10 +77,12 @@ export class CleanViewWidget implements Component {
     const enabled = this.state.isEnabled();
     const list = this.state.getChecklist();
     const isThinking = this.state.isThinking();
+    const compactingLabel = this.state.getCompactingLabel?.() ?? null;
+    const preRunCompacting = compactingLabel !== null && !isRunning(list);
     const togglePlain = enabled ? "[ ● Clean View: ON ]" : "[ ○ Clean View: OFF ]";
     const toggleStyled = enabled ? ANSI_BOLD(togglePlain) : ANSI_DIM(togglePlain);
 
-    if (!enabled || (list.phase === "idle" && !isThinking)) {
+    if (!enabled || (list.phase === "idle" && !isThinking && !preRunCompacting)) {
       const toggleWidth = visibleWidth(togglePlain);
       if (toggleWidth >= width) {
         this.toggleRange = [0, width];
@@ -96,15 +99,17 @@ export class CleanViewWidget implements Component {
     const rightStyled = `${toggleStyled} ${collapseStyled}`;
     const rightWidth = visibleWidth(rightPlain);
 
-    const live = isThinking || isRunning(list);
+    const live = (!preRunCompacting && isThinking) || isRunning(list);
     const currentNow = live ? this.state.now() : (list.finishedAt ?? list.startedAt);
     const took = duration(currentNow - list.startedAt);
     const frame = live ? this.state.getFrame() : 0;
     const isPaused = PAUSED_PHASES.has(list.phase);
     const maxHeaderWidth = Math.max(0, width - rightWidth - 1);
-    const header = isThinking
-      ? `${ANSI_CYAN(THINKING_FRAMES[frame % THINKING_FRAMES.length]!)} ${ANSI_BOLD("Thinking...")}`
-      : this.renderHeader(list, took, frame, maxHeaderWidth, currentNow);
+    const header = preRunCompacting
+      ? ANSI_DIM(compactingLabel)
+      : isThinking
+        ? `${ANSI_CYAN(THINKING_FRAMES[frame % THINKING_FRAMES.length]!)} ${ANSI_BOLD("Thinking...")}`
+        : this.renderHeader(list, took, frame, maxHeaderWidth, currentNow);
 
     const truncatedHeader = truncateToWidth(header, maxHeaderWidth);
     const headerWidth = visibleWidth(truncatedHeader);
@@ -118,7 +123,7 @@ export class CleanViewWidget implements Component {
 
     // A blank line above the band keeps it clear of the spinner line.
     this.headerRow = 1;
-    if (list.isCollapsed || isThinking) {
+    if (list.isCollapsed || isThinking || preRunCompacting) {
       return ["", headerLine];
     }
     const firstUpcoming = list.tasks.findIndex((one) => one.status === "upcoming");
