@@ -302,8 +302,11 @@ export function errorSentence(answer: string): string {
   if (/too long|context (window|length|limit)|maximum context/i.test(answer)) {
     return "type /compact and try again";
   }
-  if (/network|connection|econn|fetch failed|socket|offline|timed? ?out|dns/i.test(answer)) {
-    return "the internet connection dropped";
+  if (/timeout|timed out/i.test(answer)) {
+    return "the model response timed out";
+  }
+  if (/network|connection|econn|fetch failed|socket|offline|dns/i.test(answer)) {
+    return "the connection to the model failed";
   }
   if (/auth|\b401\b|\b403\b|log ?in|api key|oauth|credential/i.test(answer)) {
     return "type /login";

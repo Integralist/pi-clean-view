@@ -42,6 +42,7 @@ export interface CleanViewWidgetState {
   getChecklist(): CleanViewChecklist;
   isThinking(): boolean;
   getCompactingLabel?(): string | null;
+  getActiveTool?(): { summary: string; at: number } | undefined;
   getFrame(): number;
   now(): number;
   onToggleEnabled(): void;
@@ -192,10 +193,12 @@ export class CleanViewWidget implements Component {
         // The spinner and current activity keep the run visibly alive, even after the last step is done.
         // The title gives way first, so a long one never pushes the activity out of sight.
         const spinner = ANSI_CYAN(THINKING_FRAMES[frame % THINKING_FRAMES.length]!);
-        const stalled = isModelStalled(list, currentNow) && list.activity
-          ? `No model output for ${duration(currentNow - list.activity.at)} (Esc to stop)`
+        const tool = this.state.getActiveTool?.();
+        const runningTool = tool ? `${tool.summary} · ${duration(currentNow - tool.at)}` : undefined;
+        const stalled = !tool && isModelStalled(list, currentNow) && list.activity
+          ? `Waiting for model output · ${duration(currentNow - list.activity.at)} (Esc to stop)`
           : undefined;
-        const doing = stalled ?? list.activityHint ?? list.activity?.summary;
+        const doing = list.activityHint ?? runningTool ?? stalled ?? list.activity?.summary;
         if (list.title === PLACEHOLDER_TITLE) return `${spinner} ${ANSI_BOLD(doing ?? "Thinking...")} · ${took}`;
         const tailPlain = ` · ${took}${doing ? ` · ${doing}` : ""}`;
         const title = truncateToWidth(list.title, Math.max(8, maxWidth - 2 - visibleWidth(tailPlain)));

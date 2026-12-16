@@ -335,7 +335,9 @@ describe("logic", () => {
     expect(errorSentence("HTTP 429 rate limit exceeded")).toContain("usage limit");
     expect(errorSentence("529 overloaded")).toContain("servers are busy");
     expect(errorSentence("maximum context length")).toContain("/compact");
-    expect(errorSentence("ECONNRESET network error")).toContain("internet connection");
+    expect(errorSentence("ECONNRESET network error")).toContain("connection to the model");
+    expect(errorSentence("terminated: Body Timeout Error (UND_ERR_BODY_TIMEOUT)")).toBe("the model response timed out");
+    expect(errorSentence("fetch failed: Headers Timeout Error (UND_ERR_HEADERS_TIMEOUT)")).toBe("the model response timed out");
     expect(errorSentence("401 unauthorized")).toContain("/login");
     expect(errorSentence("unknown failure")).toContain("something went wrong");
 
@@ -779,7 +781,7 @@ describe("extension integration", () => {
     // If no model output arrives for >= 30s after the last tool result (or thinking delta), show stall notice
     clock = 36000;
     const stalledRender = h.renderWidget(140).join("\n");
-    expect(stalledRender).toContain("No model output for 31s (Esc to stop)");
+    expect(stalledRender).toContain("Waiting for model output · 31s (Esc to stop)");
 
     // Active thinking deltas refresh the activity timestamp, clear the stall notice, and extract **Heading** titles
     expect(extractThinkingHeading("**First Heading** body **Investigating Stall Cause** more")).toBe("Investigating Stall Cause");
@@ -798,8 +800,44 @@ describe("extension integration", () => {
       assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: " Cause**\n\nI'm probing the stall..." },
     });
     const refreshedRender = h.renderWidget(160).join("\n");
-    expect(refreshedRender).not.toContain("No model output");
+    expect(refreshedRender).not.toContain("Waiting for model output");
     expect(refreshedRender).toContain("Thinking: Investigating Stall Cause");
+  });
+
+  test("shows the running command until all tool calls have finished", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-clean-view-"));
+    tempDirs.push(dir);
+    let clock = 1000;
+    const h = createHarness({ directory: dir, now: () => clock });
+    await h.emit("session_start");
+    await h.emit("before_agent_start", { messageType: "user", prompt: "Check changes", systemPrompt: "" });
+    await h.callTool("plan_steps", { title: "Check changes", steps: ["Run checks"] });
+
+    const script = { toolCallId: "script", toolName: "codemode", args: {} };
+    const check = { parentToolCallId: "script", toolCallId: "script/1", toolName: "bash", args: { command: "cd '/tmp/private worktree' && make check > /tmp/check.log 2>&1" } };
+    const read = { parentToolCallId: "script", toolCallId: "script/2", toolName: "read", args: { path: "README.md" } };
+    for (const call of [script, check, read]) {
+      await h.emit("tool_execution_start", call);
+      await h.emit("tool_call", { ...call, input: call.args });
+    }
+    await h.emit("tool_result", { ...read, input: read.args, content: [] });
+    await h.emit("tool_execution_end", read);
+
+    const render = () => h.renderWidget(140).join("\n");
+    clock = 98_000;
+    expect(render()).toContain("Running make check · 1m 37s");
+    expect(render()).not.toContain("Waiting for model output");
+    expect(render()).not.toContain("/tmp/check.log");
+    expect(render()).not.toContain("/tmp/private worktree");
+
+    await h.emit("tool_execution_end", { ...check, isError: true });
+    expect(render()).toContain("Running a script · 1m 37s");
+
+    await h.emit("tool_result", { ...script, input: script.args, content: [] });
+    await h.emit("tool_execution_end", script);
+    expect(render()).not.toContain("Running a script");
+    clock += 31_000;
+    expect(render()).toContain("Waiting for model output · 31s");
   });
 
   test("opening task details is not a question for the person", async () => {

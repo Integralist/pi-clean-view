@@ -200,6 +200,7 @@ export default function cleanView(pi: ExtensionAPI, options: CleanViewOptions = 
   // Subagents spawned and not yet reported back; each sends one subagent-complete message.
   const runningSubagents = new Set<string>();
   const codemodeCallIds = new Set<string>();
+  const activeTools = new Map<string, { summary: string; at: number }>();
   const appliedToolCallIds = new Set<string>();
   let lastAssistantText = "";
   let inputThinking = false;
@@ -458,6 +459,7 @@ export default function cleanView(pi: ExtensionAPI, options: CleanViewOptions = 
   function finish(fn: (list: CleanViewChecklist) => CleanViewChecklist): void {
     setInputThinking(false);
     setCompactingLabel(null);
+    activeTools.clear();
     const finishedAt = now();
     stopTicker();
     edit((list) => {
@@ -481,6 +483,7 @@ export default function cleanView(pi: ExtensionAPI, options: CleanViewOptions = 
           getChecklist: () => checklist,
           isThinking: () => inputThinking,
           getCompactingLabel: () => compactingLabel,
+          getActiveTool: () => [...activeTools.values()].at(-1),
           getFrame: () => tick,
           now,
           onToggleEnabled: () => setEnabled(!enabled, ctx),
@@ -693,6 +696,7 @@ export default function cleanView(pi: ExtensionAPI, options: CleanViewOptions = 
     compactingLabel = null;
     agentRunning = false;
     stopAllTimers();
+    activeTools.clear();
     toolInvalidators.clear();
     activeTui = undefined;
     activeCtx = undefined;
@@ -814,6 +818,22 @@ export default function cleanView(pi: ExtensionAPI, options: CleanViewOptions = 
   pi.on("ui_prompt_end", (event) => {
     if (event.kind === "custom") return;
     backToWork();
+  });
+
+  pi.on("tool_execution_start", (event) => {
+    if (INTERNAL_TOOLS.has(event.toolName)) return;
+    const command = (event.args as { command?: unknown } | undefined)?.command;
+    // Show a simple Make target, not arbitrary shell arguments that may contain secrets.
+    const make = event.toolName === "bash" && typeof command === "string"
+      ? /^(?:cd[ \t]+(?:'[^'\r\n]*'|"[^"\r\n]*"|[^\s;&|]+)[ \t]*&&[ \t]*)?make[ \t]+([a-zA-Z][\w.-]*)(?=[ \t;&|>]|$)/.exec(command.trimStart())
+      : null;
+    const summary = make ? `Running make ${make[1]}` : toolActivity(event.toolName);
+    activeTools.set(event.toolCallId, { summary, at: now() });
+    requestRender();
+  });
+
+  pi.on("tool_execution_end", (event) => {
+    if (activeTools.delete(event.toolCallId)) requestRender();
   });
 
   pi.on("tool_call", (event) => {
